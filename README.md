@@ -145,7 +145,7 @@ You already use these CLIs, and you are already signed in to them. ReevesAgents 
 
 **Helper tools**
 
-- `reevesagents tools` lists Perplexity CLI, Google Colab CLI, Hugging Face CLI and Ollama with a purpose, an example command and their install and sign-in state. Agents call them from their own shell.
+- `reevesagents tools` lists Perplexity CLI, Google Colab CLI, Firebase CLI, Hugging Face CLI and Ollama with a purpose, an example command and their install and sign-in state. Agents call them from their own shell.
 
 ## Quick start
 

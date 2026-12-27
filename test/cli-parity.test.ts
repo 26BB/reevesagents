@@ -993,7 +993,7 @@ describe('cli parity', () => {
 
       const { out } = await runCli(['tools', '--json'])
       const tools = JSON.parse(out) as Array<{ id: string; display_name: string; installed: boolean; state: string; state_means: string; example: string }>
-      expect(tools.map(tool => tool.id)).toEqual(['pplx', 'colab', 'hf', 'ollama'])
+      expect(tools.map(tool => tool.id)).toEqual(['pplx', 'colab', 'firebase', 'hf', 'ollama'])
 
       const hf = tools.find(tool => tool.id === 'hf')!
       expect(hf.display_name).toBe('Hugging Face CLI')
