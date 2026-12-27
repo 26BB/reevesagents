@@ -125,6 +125,17 @@ describe('tool state', () => {
     expect(spawnSync).toHaveBeenCalledWith('colab', ['--auth=oauth2', 'whoami'], expect.objectContaining({ stdio: 'ignore' }))
   })
 
+  it('authCheckEnv reaches the check command on top of the inherited environment', async () => {
+    const { TOOL_REGISTRY, toolState } = await import('../src/core/tool-registry.js')
+    toolState(TOOL_REGISTRY.firebase, {}, tmpHome)
+    expect(spawnSync).toHaveBeenCalledWith('firebase', ['projects:list'], expect.objectContaining({
+      env: { ...process.env, METADATA_SERVER_DETECTION: 'none' },
+    }))
+    spawnSync.mockClear()
+    toolState(TOOL_REGISTRY.hf, {}, tmpHome)
+    expect(spawnSync).toHaveBeenCalledWith('hf', ['auth', 'whoami'], expect.not.objectContaining({ env: expect.anything() }))
+  })
+
   it('a probe that cannot run (timeout, missing binary) is unknown', async () => {
     const { TOOL_REGISTRY, toolState } = await import('../src/core/tool-registry.js')
     spawnSync.mockImplementation(() => ({ error: new Error('spawn ETIMEDOUT'), status: null, stdout: '', stderr: '' }) as never)

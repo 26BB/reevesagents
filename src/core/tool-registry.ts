@@ -27,6 +27,8 @@ export interface ToolDef {
   // commands verified against the tool's real behavior; a probe that cannot
   // run counts as unknown.
   authCheckArgs?: readonly string[]
+  // Extra environment variables for that command.
+  authCheckEnv?: Readonly<Record<string, string>>
   // A bespoke state probe for a tool whose sign-in sources the generic
   // env/exit-code judgement above cannot express. Same contract: presence
   // only, so credentials are never read and variable values are never
@@ -76,10 +78,15 @@ export const TOOL_REGISTRY: Record<Tool, ToolDef> = {
     purpose: 'Put a web app online with Google Firebase: temporary preview links and live deploys.',
     // FIREBASE_TOKEN and Application Default Credentials also sign the CLI in;
     // the check below covers both, so no variable is trusted by presence alone.
+    // The exception is a machine signed in only through its Google Cloud
+    // server: authCheckEnv turns that lookup off, so it shows as no.
     authEnv: [],
     // Not login:list, which exits 0 when signed out, and not
     // `login --non-interactive`, which starts a new sign-in.
     authCheckArgs: ['projects:list'],
+    // Signed out, the CLI first looks for a Google Cloud server and takes 4
+    // seconds, longer than the check may run.
+    authCheckEnv: { METADATA_SERVER_DETECTION: 'none' },
     stateLabel: 'signed in',
     example: 'firebase hosting:channel:deploy preview --expires 7d',
     docsUrl: 'https://firebase.google.com/docs/cli',
@@ -168,6 +175,7 @@ export function toolState(def: ToolDef, env: Record<string, string | undefined> 
     const checked = spawnCliSync(def.bin, [...def.authCheckArgs], {
       stdio: 'ignore',
       timeout: TOOL_AUTH_CHECK_TIMEOUT_MS,
+      ...(def.authCheckEnv && { env: { ...process.env, ...def.authCheckEnv } }),
     })
     if (checked.error) return 'unknown'
     return checked.status === 0 ? 'yes' : 'no'
