@@ -136,6 +136,14 @@ describe('tool state', () => {
     expect(spawnSync).toHaveBeenCalledWith('hf', ['auth', 'whoami'], expect.not.objectContaining({ env: expect.anything() }))
   })
 
+  it('authCheckTimeoutMs replaces the default limit for that tool only', async () => {
+    const { TOOL_REGISTRY, toolState } = await import('../src/core/tool-registry.js')
+    toolState(TOOL_REGISTRY.firebase, {}, tmpHome)
+    expect(spawnSync).toHaveBeenCalledWith('firebase', ['projects:list'], expect.objectContaining({ timeout: 10_000 }))
+    toolState(TOOL_REGISTRY.hf, {}, tmpHome)
+    expect(spawnSync).toHaveBeenCalledWith('hf', ['auth', 'whoami'], expect.objectContaining({ timeout: 3000 }))
+  })
+
   it('a probe that cannot run (timeout, missing binary) is unknown', async () => {
     const { TOOL_REGISTRY, toolState } = await import('../src/core/tool-registry.js')
     spawnSync.mockImplementation(() => ({ error: new Error('spawn ETIMEDOUT'), status: null, stdout: '', stderr: '' }) as never)

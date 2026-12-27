@@ -29,6 +29,8 @@ export interface ToolDef {
   authCheckArgs?: readonly string[]
   // Extra environment variables for that command.
   authCheckEnv?: Readonly<Record<string, string>>
+  // How long that command may run, when the default limit is too short for it.
+  authCheckTimeoutMs?: number
   // A bespoke state probe for a tool whose sign-in sources the generic
   // env/exit-code judgement above cannot express. Same contract: presence
   // only, so credentials are never read and variable values are never
@@ -85,8 +87,10 @@ export const TOOL_REGISTRY: Record<Tool, ToolDef> = {
     // `login --non-interactive`, which starts a new sign-in.
     authCheckArgs: ['projects:list'],
     // Signed out, the CLI first looks for a Google Cloud server and takes 4
-    // seconds, longer than the check may run.
+    // seconds.
     authCheckEnv: { METADATA_SERVER_DETECTION: 'none' },
+    // Signed in, it refreshes the token and lists projects over the network.
+    authCheckTimeoutMs: 10_000,
     stateLabel: 'signed in',
     example: 'firebase hosting:channel:deploy preview --expires 7d',
     docsUrl: 'https://firebase.google.com/docs/cli',
@@ -174,7 +178,7 @@ export function toolState(def: ToolDef, env: Record<string, string | undefined> 
   try {
     const checked = spawnCliSync(def.bin, [...def.authCheckArgs], {
       stdio: 'ignore',
-      timeout: TOOL_AUTH_CHECK_TIMEOUT_MS,
+      timeout: def.authCheckTimeoutMs ?? TOOL_AUTH_CHECK_TIMEOUT_MS,
       ...(def.authCheckEnv && { env: { ...process.env, ...def.authCheckEnv } }),
     })
     if (checked.error) return 'unknown'
