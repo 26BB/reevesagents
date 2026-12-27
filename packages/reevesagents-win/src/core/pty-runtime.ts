@@ -383,6 +383,7 @@ export function startRun(request: StartRunRequest): { run: PtyRunRecord; agents:
   const runId = randomUUID()
   const workingDir = resolveWorkingDir(request.working_dir, process.cwd())
   const root = createAgent(runId, 'root', request.root, workingDir)
+  const owner = reg.currentSessionOwner()
   const run: PtyRunRecord = {
     id: runId,
     name: request.name.trim() || root.nickname,
@@ -391,6 +392,9 @@ export function startRun(request: StartRunRequest): { run: PtyRunRecord; agents:
     working_dir: workingDir,
     started_at: reg.nowIso(),
     ended_at: null,
+    owner_id: owner.id,
+    owner_pid: owner.pid,
+    ...(owner.started_at ? { owner_started_at: owner.started_at } : {}),
   }
   reg.writeRun(run)
   return { run, agents: [root] }
@@ -398,6 +402,9 @@ export function startRun(request: StartRunRequest): { run: PtyRunRecord; agents:
 
 export function spawnWorker(request: SpawnWorkerRequest): PtyAgentRecord {
   const run = reg.readRun(request.run_id)
+  if (reg.isOwnedByAnotherLiveSession(run)) {
+    throw new Error(`Run ${request.run_id} is owned by another live MCP session (pid ${run.owner_pid}); spawn workers from the owning host session.`)
+  }
   if (reg.isEnded(run)) throw new Error(`Run is ended: ${run.id}`)
   return createAgent(run.id, 'worker', request, run.working_dir)
 }
@@ -448,6 +455,9 @@ export function killAgent(agentId: string): PtyAgentRecord {
 
 export function stopRun(runId: string): PtyRunRecord {
   const run = reg.readRun(runId)
+  if (reg.isOwnedByAnotherLiveSession(run)) {
+    throw new Error(`Run ${runId} is owned by another live MCP session (pid ${run.owner_pid}); stop it from the owning host session.`)
+  }
   const endedAt = reg.nowIso()
   for (const agent of reg.listAgents(runId)) {
     const l = live.get(agent.id)
