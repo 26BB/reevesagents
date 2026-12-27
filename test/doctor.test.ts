@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 // runDoctor probes helper tool CLIs through node:child_process (hf auth whoami,
-// colab --auth=oauth2 whoami, ollama list) and PATH through `which`; intercept
+// colab --auth=oauth2 whoami, firebase projects:list, ollama list) and PATH through `which`; intercept
 // both so no real CLI ever runs here. `which` fails by default, so every tool
 // and provider reads as missing and the checks stay deterministic.
 const execFileSync = vi.hoisted(() => vi.fn())

@@ -470,7 +470,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'list_tools',
-    description: 'List the helper tool CLIs on this machine (Perplexity, Google Colab, Hugging Face, Ollama): what each is for, whether it is installed, and its state (signed in, or reachable for Ollama), plus an example command and a docs link. They are not spawn providers; run them from your own shell.',
+    description: 'List the helper tool CLIs on this machine (Perplexity, Google Colab, Firebase, Hugging Face, Ollama): what each is for, whether it is installed, and its state (signed in, or reachable for Ollama), plus an example and a docs link. They are not spawn providers; run them in your own shell.',
     inputSchema: { type: 'object', properties: {} },
     handler: () => ok(detectToolStatuses()),
   },
