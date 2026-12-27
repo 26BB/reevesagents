@@ -95,6 +95,10 @@ describe('win mcp multi-session ownership', () => {
     expect(owner1.registry.listRuns().map(r => r.id)).toContain(spawned.run_id)
     expect(await ok('read', { agent_id: spawned.agent_id }, owner1.server)).toContain('stub ready')
 
+    // Owner 2 cannot spawn a worker into owner 1's live run.
+    const deniedSpawn = await owner2.server.handleAgentMcpTool('spawn', { run_id: spawned.run_id, provider: 'codex' })
+    expect(deniedSpawn).toMatchObject({ isError: true })
+
     // Owner 2 cannot stop or archive owner 1's live run.
     const denied = await owner2.server.handleAgentMcpTool('stop', { run_id: spawned.run_id })
     expect(denied).toMatchObject({ isError: true })
@@ -124,6 +128,29 @@ describe('win mcp multi-session ownership', () => {
       expect(owner2.registry.listRunHistory().find(r => r.id === spawned.run_id)?.status).toBe('stale')
     } finally {
       owner2.registry.setIsPidAliveForTest(null)
+      owner2.runtime.resetRuntimeSeams()
+      owner1.runtime.resetRuntimeSeams()
+    }
+  })
+
+  it('archives a run as stale when a live PID has a different process start time', async () => {
+    const owner1 = await loadOwner()
+    owner1.registry.setProcessStartTimeForTest(() => 'linux:1000')
+    const spawned = await ok('spawn', { provider: 'cc' }, owner1.server)
+
+    // Same live PID, but OS reused it for a newer process with a different start time.
+    const owner2 = await loadOwner()
+    owner2.registry.setIsPidAliveForTest(() => true)
+    owner2.registry.setProcessStartTimeForTest(() => 'linux:9999')
+    try {
+      const reconciled = owner2.registry.reconcileOnStart()
+      expect(reconciled.archived).toContain(spawned.run_id)
+      expect(owner2.registry.listRuns()).toEqual([])
+      expect(owner2.registry.listRunHistory().find(r => r.id === spawned.run_id)?.status).toBe('stale')
+    } finally {
+      owner2.registry.setIsPidAliveForTest(null)
+      owner2.registry.setProcessStartTimeForTest(null)
+      owner1.registry.setProcessStartTimeForTest(null)
       owner2.runtime.resetRuntimeSeams()
       owner1.runtime.resetRuntimeSeams()
     }

@@ -23,6 +23,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -147,6 +148,7 @@ function normalizeRun(raw: Record<string, unknown>): PtyRunRecord {
   const ownerPid = typeof raw.owner_pid === 'number' && Number.isInteger(raw.owner_pid) && raw.owner_pid > 0
     ? raw.owner_pid
     : undefined
+  const ownerStartedAt = asString(raw.owner_started_at)
   return {
     id,
     name: asString(raw.name).trim() || fallbackRunName(id),
@@ -157,6 +159,7 @@ function normalizeRun(raw: Record<string, unknown>): PtyRunRecord {
     ended_at: asNullableString(raw.ended_at),
     ...(ownerId ? { owner_id: ownerId } : {}),
     ...(ownerPid !== undefined ? { owner_pid: ownerPid } : {}),
+    ...(ownerStartedAt ? { owner_started_at: ownerStartedAt } : {}),
   }
 }
 
@@ -389,10 +392,13 @@ export function isEnded(run: PtyRunRecord): boolean {
 export interface SessionOwner {
   id: string
   pid: number
+  started_at: string | null
 }
 
-const sessionOwner: SessionOwner = { id: randomUUID(), pid: process.pid }
-let isPidAliveCheck: (pid: number) => boolean = defaultIsPidAlive
+let cachedSelfStartedAt: string | null | undefined
+const sessionOwnerId = randomUUID()
+let isPidAliveCheck: (_pid: number) => boolean = defaultIsPidAlive
+let processStartTimeCheck: (_pid: number) => string | null = defaultProcessStartTime
 
 function defaultIsPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false
@@ -400,25 +406,75 @@ function defaultIsPidAlive(pid: number): boolean {
     process.kill(pid, 0)
     return true
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
+    return (err as { code?: string }).code === 'EPERM'
+  }
+}
+
+// Read an opaque start-time token for `pid` so a reused PID does not masquerade
+// as a live previous MCP server. Mirrors src/core/flow-dispatch-gate.ts on Linux
+// and macOS, and uses PowerShell Get-Process on Windows.
+function defaultProcessStartTime(pid: number): string | null {
+  if (!Number.isInteger(pid) || pid <= 0) return null
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync('powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`,
+      ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim()
+      return out ? `win:${out}` : null
+    } catch {
+      return null
+    }
+  }
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf-8')
+    const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+    if (start && /^\d+$/.test(start)) return `linux:${start}`
+  } catch {
+    // No /proc here: fall through to ps.
+  }
+  try {
+    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    }).trim()
+    return out ? `ps:${out}` : null
+  } catch {
+    return null
   }
 }
 
 export function currentSessionOwner(): SessionOwner {
-  return sessionOwner
+  if (cachedSelfStartedAt === undefined) {
+    cachedSelfStartedAt = processStartTimeCheck(process.pid)
+  }
+  return { id: sessionOwnerId, pid: process.pid, started_at: cachedSelfStartedAt }
 }
 
-export function setIsPidAliveForTest(fn: ((pid: number) => boolean) | null): void {
+export function setIsPidAliveForTest(fn: ((_pid: number) => boolean) | null): void {
   isPidAliveCheck = fn ?? defaultIsPidAlive
 }
 
+export function setProcessStartTimeForTest(fn: ((_pid: number) => string | null) | null): void {
+  processStartTimeCheck = fn ?? defaultProcessStartTime
+  cachedSelfStartedAt = undefined
+}
+
 export function isOwnerAlive(run: PtyRunRecord): boolean {
-  return typeof run.owner_pid === 'number' && isPidAliveCheck(run.owner_pid)
+  if (typeof run.owner_pid !== 'number' || !isPidAliveCheck(run.owner_pid)) return false
+  if (!run.owner_started_at) return true
+  const current = processStartTimeCheck(run.owner_pid)
+  if (current === null) return true
+  const sameProbe = current.split(':')[0] === run.owner_started_at.split(':')[0]
+  if (!sameProbe) return true
+  return current === run.owner_started_at
 }
 
 export function isOwnedByAnotherLiveSession(
   run: PtyRunRecord,
-  owner: SessionOwner = sessionOwner,
+  owner: SessionOwner = currentSessionOwner(),
 ): boolean {
   if (isRunEnded(run)) return false
   if (!run.owner_id && !run.owner_pid) return false
