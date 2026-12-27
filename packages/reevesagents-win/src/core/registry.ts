@@ -23,6 +23,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { PtyAgentRecord, PtyRunHistoryRecord, PtyRunRecord } from './types-win.js'
@@ -142,6 +143,10 @@ function normalizeRole(value: unknown): AgentRole {
 
 function normalizeRun(raw: Record<string, unknown>): PtyRunRecord {
   const id = asString(raw.id)
+  const ownerId = asString(raw.owner_id)
+  const ownerPid = typeof raw.owner_pid === 'number' && Number.isInteger(raw.owner_pid) && raw.owner_pid > 0
+    ? raw.owner_pid
+    : undefined
   return {
     id,
     name: asString(raw.name).trim() || fallbackRunName(id),
@@ -150,6 +155,8 @@ function normalizeRun(raw: Record<string, unknown>): PtyRunRecord {
     working_dir: asString(raw.working_dir),
     started_at: asString(raw.started_at, nowIso()),
     ended_at: asNullableString(raw.ended_at),
+    ...(ownerId ? { owner_id: ownerId } : {}),
+    ...(ownerPid !== undefined ? { owner_pid: ownerPid } : {}),
   }
 }
 
@@ -379,15 +386,53 @@ export function isEnded(run: PtyRunRecord): boolean {
   return isRunEnded(run)
 }
 
-// Reconcile-on-start: every run dir present at boot belongs to a dead prior MCP
-// process whose ConPTYs are gone, so archive it. Live runs go to history as
-// 'stale' (the process that owned them is gone, like a vanished tmux target);
-// any already-ended leftovers go as 'ended'. This is the win analogue of the unix
-// autoCleanupRuns stale sweep, keyed on "previous process is gone" rather than
-// "tmux target is gone".
+export interface SessionOwner {
+  id: string
+  pid: number
+}
+
+const sessionOwner: SessionOwner = { id: randomUUID(), pid: process.pid }
+let isPidAliveCheck: (pid: number) => boolean = defaultIsPidAlive
+
+function defaultIsPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+export function currentSessionOwner(): SessionOwner {
+  return sessionOwner
+}
+
+export function setIsPidAliveForTest(fn: ((pid: number) => boolean) | null): void {
+  isPidAliveCheck = fn ?? defaultIsPidAlive
+}
+
+export function isOwnerAlive(run: PtyRunRecord): boolean {
+  return typeof run.owner_pid === 'number' && isPidAliveCheck(run.owner_pid)
+}
+
+export function isOwnedByAnotherLiveSession(
+  run: PtyRunRecord,
+  owner: SessionOwner = sessionOwner,
+): boolean {
+  if (isRunEnded(run)) return false
+  if (!run.owner_id && !run.owner_pid) return false
+  if (run.owner_id && run.owner_id === owner.id) return false
+  return isOwnerAlive(run)
+}
+
+// Reconcile-on-start: archive leftover runs whose owning MCP process is gone
+// (or unrecorded) while preserving active runs owned by another live MCP server.
+// Dead-owner runs go to history as 'stale'; already-ended leftovers go as 'ended'.
 export function reconcileOnStart(): { archived: string[] } {
   const archived: string[] = []
   for (const run of listRunsUnlocked(true)) {
+    if (!isRunEnded(run) && isOwnerAlive(run)) continue
     try {
       const record = archiveAndRemoveRun(run.id, isRunEnded(run) ? 'ended' : 'stale')
       archived.push(record.id)
